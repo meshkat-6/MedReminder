@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ওষুধ রিমাইন্ডার</string>
+    <string name="add">+ নতুন ওষুধ যোগ করুন</string>
+    <string name="add_title">নতুন ওষুধ</string>
+    <string name="hint_name">ওষুধের নাম</string>
+    <string name="hint_dose">ডোজ (যেমন: ১টি ট্যাবলেট)</string>
+    <string name="save">সংরক্ষণ</string>
+    <string name="cancel">বাতিল</string>
+    <string name="delete">মুছুন</string>
+    <string name="delete_title">এই ওষুধ মুছে ফেলবেন?</string>
+    <string name="need_name">ওষুধের নাম লিখুন</string>
+    <string name="taken">খেয়েছি</string>
+    <string name="taken_done">আজ খেয়েছেন ✓</string>
+    <string name="empty">কোনো ওষুধ যোগ করা হয়নি।\nনিচের বাটনে চাপ দিন।</string>
+    <string name="notif_title">ওষুধ খাওয়ার সময় হয়েছে</string>
+    <string name="channel">ওষুধের অ্যালার্ম</string>
+</resources>
