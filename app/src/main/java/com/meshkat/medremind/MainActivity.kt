@@ -10,7 +10,9 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.drawable.GradientDrawable
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.TimePicker
 import android.widget.Toast
@@ -38,6 +41,18 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import java.io.File
 import java.io.FileOutputStream
+
+data class Draft(
+    val editId: Int,
+    val name: String,
+    val doseSel: Int,
+    val doseOther: String,
+    val stock: String,
+    val hour: Int,
+    val minute: Int,
+    val tMask: Int,
+    val photo: String
+)
 
 data class Slot(val med: Med, val idx: Int) {
     val minute: Int get() = med.times[idx]
@@ -119,19 +134,89 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingPhoto: String = ""
     private var photoPreview: ImageView? = null
+    private var editorDialog: AlertDialog? = null
+
+    private fun draftPrefs() = getSharedPreferences("draft", MODE_PRIVATE)
 
     private val cam = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp: Bitmap? ->
+        onPhoto(bmp)
+    }
+
+    private val pick = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        onPhoto(if (uri != null) loadUri(uri) else null)
+    }
+
+    private fun loadUri(uri: Uri): Bitmap? {
+        return try {
+            val o = BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+            var s = 1
+            while (o.outWidth / (s * 2) >= 800 && o.outHeight / (s * 2) >= 800) s *= 2
+            val o2 = BitmapFactory.Options()
+            o2.inSampleSize = s
+            var bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o2) }
+            if (bmp != null) {
+                var deg = 0
+                try {
+                    contentResolver.openInputStream(uri)?.use {
+                        val ex = ExifInterface(it)
+                        val ori = ex.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                        deg = if (ori == ExifInterface.ORIENTATION_ROTATE_90) 90
+                        else if (ori == ExifInterface.ORIENTATION_ROTATE_180) 180
+                        else if (ori == ExifInterface.ORIENTATION_ROTATE_270) 270
+                        else 0
+                    }
+                } catch (e: Exception) {
+                }
+                if (deg != 0) {
+                    val mx = Matrix()
+                    mx.postRotate(deg.toFloat())
+                    bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, mx, true)
+                }
+            }
+            bmp
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun onPhoto(bmp: Bitmap?) {
+        var photo: String? = null
         if (bmp != null) {
             val dir = File(filesDir, "photos")
             dir.mkdirs()
             val f = File(dir, "med_" + System.currentTimeMillis() + ".jpg")
             FileOutputStream(f).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, out) }
-            pendingPhoto = f.absolutePath
-            val pv = photoPreview
-            if (pv != null) {
-                pv.setImageBitmap(bmp)
-                pv.visibility = View.VISIBLE
+            photo = f.absolutePath
+        }
+        val dp = draftPrefs()
+        if (editorDialog?.isShowing == true) {
+            if (photo != null && bmp != null) {
+                pendingPhoto = photo
+                val pv = photoPreview
+                if (pv != null) {
+                    pv.setImageBitmap(bmp)
+                    pv.visibility = View.VISIBLE
+                }
             }
+            dp.edit().clear().commit()
+        } else if (dp.getBoolean("has", false)) {
+            val editId = dp.getInt("editId", -1)
+            val dr = Draft(
+                editId,
+                dp.getString("name", "") ?: "",
+                dp.getInt("doseSel", 0),
+                dp.getString("doseOther", "") ?: "",
+                dp.getString("stock", "") ?: "",
+                dp.getInt("hour", 8),
+                dp.getInt("minute", 0),
+                dp.getInt("tMask", 0),
+                photo ?: (dp.getString("photo", "") ?: "")
+            )
+            dp.edit().clear().commit()
+            val em = if (editId >= 0) Store.load(this).firstOrNull { it.id == editId } else null
+            showEditor(em, dr)
         }
     }
 
@@ -217,7 +302,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showEditor(edit: Med?) {
+    private fun showEditor(edit: Med?, draft: Draft? = null) {
         val v = LayoutInflater.from(this).inflate(R.layout.dialog_add, null)
         val name = v.findViewById<EditText>(R.id.name)
         val stock = v.findViewById<EditText>(R.id.stock)
@@ -268,6 +353,26 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        if (draft != null) {
+            name.setText(draft.name)
+            stock.setText(draft.stock)
+            doseSel = draft.doseSel
+            doseOther.setText(draft.doseOther)
+            for (i in 0..3) tSel[i] = ((draft.tMask shr i) and 1) == 1
+            tp.hour = draft.hour
+            tp.minute = draft.minute
+            pendingPhoto = ""
+            pv.visibility = View.GONE
+            if (draft.photo.isNotEmpty()) {
+                val b = Ui.decode(draft.photo, 400)
+                if (b != null) {
+                    pv.setImageBitmap(b)
+                    pv.visibility = View.VISIBLE
+                    pendingPhoto = draft.photo
+                }
+            }
+        }
+
         fun refresh() {
             doseBtns.forEachIndexed { i, b -> Ui.chip(b, i == doseSel) }
             doseOther.visibility = if (doseSel == 3) View.VISIBLE else View.GONE
@@ -286,7 +391,42 @@ class MainActivity : AppCompatActivity() {
                 refresh()
             }
         }
-        photoBtn.setOnClickListener { cam.launch(null) }
+        fun saveDraft() {
+            var mask = 0
+            if (tSel[0]) mask = mask or 1
+            if (tSel[1]) mask = mask or 2
+            if (tSel[2]) mask = mask or 4
+            if (tSel[3]) mask = mask or 8
+            val e = draftPrefs().edit()
+            e.putBoolean("has", true)
+            e.putInt("editId", if (edit != null) edit.id else -1)
+            e.putString("name", name.text.toString())
+            e.putInt("doseSel", doseSel)
+            e.putString("doseOther", doseOther.text.toString())
+            e.putString("stock", stock.text.toString())
+            e.putInt("hour", tp.hour)
+            e.putInt("minute", tp.minute)
+            e.putInt("tMask", mask)
+            e.putString("photo", pendingPhoto)
+            e.commit()
+        }
+        photoBtn.setOnClickListener {
+            saveDraft()
+            cam.launch(null)
+        }
+        val gal = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
+        gal.text = "গ্যালারি থেকে নিন"
+        gal.textSize = 17f
+        gal.insetTop = 0
+        gal.insetBottom = 0
+        val galParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52))
+        galParams.topMargin = Ui.dp(this, 8)
+        val galParent = photoBtn.parent as ViewGroup
+        galParent.addView(gal, galParent.indexOfChild(photoBtn) + 1, galParams)
+        gal.setOnClickListener {
+            saveDraft()
+            pick.launch("image/*")
+        }
         refresh()
 
         val builder = AlertDialog.Builder(this)
@@ -296,6 +436,10 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.cancel, null)
         if (edit != null) builder.setNeutralButton(R.string.delete, null)
         val d = builder.create()
+        editorDialog = d
+        d.setOnDismissListener {
+            if (editorDialog === d) editorDialog = null
+        }
         d.show()
 
         d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
