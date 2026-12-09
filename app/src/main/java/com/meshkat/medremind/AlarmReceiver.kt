@@ -13,24 +13,40 @@ class AlarmReceiver : BroadcastReceiver() {
     @SuppressLint("MissingPermission")
     override fun onReceive(c: Context, i: Intent) {
         val id = i.getIntExtra("id", -1)
-        val list = Store.load(c)
-        val m = list.firstOrNull { it.id == id } ?: return
+        val slot = i.getIntExtra("slot", 0)
+        val n = i.getIntExtra("n", 0)
+        val code = Scheduler.code(id, slot)
+        val nm = NotificationManagerCompat.from(c)
 
         if (i.action == ACTION_TAKEN) {
-            m.takenDate = Store.today()
-            Store.save(c, list)
-            NotificationManagerCompat.from(c).cancel(id)
+            nm.cancel(code)
+            val r = Store.take(c, id, slot)
+            if (r != null) Notif.checkLow(c, r.first, r.second)
+            return
+        }
+        if (i.action == ACTION_SNOOZE) {
+            nm.cancel(code)
+            Scheduler.followUp(c, id, slot, 1, 10)
             return
         }
 
+        val m = Store.load(c).firstOrNull { it.id == id } ?: return
+        if (slot >= m.times.size) return
+        if (n == 0) Scheduler.scheduleSlot(c, m, slot)
+        if (Store.isTaken(m, slot)) return
+
         Notif.ensureChannel(c)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val open = PendingIntent.getActivity(c, id, Intent(c, MainActivity::class.java), flags)
-        val takenIntent = Intent(c, AlarmReceiver::class.java).setAction(ACTION_TAKEN).putExtra("id", id)
-        val taken = PendingIntent.getBroadcast(c, id + 100000, takenIntent, flags)
+        val open = PendingIntent.getActivity(c, code, Intent(c, MainActivity::class.java), flags)
+        val takenIntent = Intent(c, AlarmReceiver::class.java)
+            .setAction(ACTION_TAKEN).putExtra("id", id).putExtra("slot", slot)
+        val taken = PendingIntent.getBroadcast(c, code + 100000, takenIntent, flags)
+        val snoozeIntent = Intent(c, AlarmReceiver::class.java)
+            .setAction(ACTION_SNOOZE).putExtra("id", id).putExtra("slot", slot)
+        val snooze = PendingIntent.getBroadcast(c, code + 200000, snoozeIntent, flags)
 
-        val text = if (m.dose.isEmpty()) m.name else "${m.name} - ${m.dose}"
-        val n = NotificationCompat.Builder(c, Notif.CH)
+        val text = m.name + " - " + m.doseLabel + " • " + Store.fmt(m.times[slot])
+        val notification = NotificationCompat.Builder(c, Notif.CH)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(c.getString(R.string.notif_title))
             .setContentText(text)
@@ -40,13 +56,15 @@ class AlarmReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .setContentIntent(open)
             .addAction(0, c.getString(R.string.taken), taken)
+            .addAction(0, c.getString(R.string.snooze), snooze)
             .build()
-        NotificationManagerCompat.from(c).notify(id, n)
+        nm.notify(code, notification)
 
-        Scheduler.schedule(c, m)
+        if (n < 3) Scheduler.followUp(c, id, slot, n + 1, 10)
     }
 
     companion object {
         const val ACTION_TAKEN = "com.meshkat.medremind.TAKEN"
+        const val ACTION_SNOOZE = "com.meshkat.medremind.SNOOZE"
     }
 }
